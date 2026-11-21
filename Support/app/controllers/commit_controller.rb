@@ -25,8 +25,12 @@ class CommitController < ApplicationController
   
   def add
     file = ENV['TM_FILEPATH']
-    git.add(file)
-    puts "Added '#{git.relative_path_for(file)}' to the index"
+    output = git.add(file)
+    if $?.success?
+      puts "Added '#{git.relative_path_for(file)}' to the index"
+    else
+      puts "Could not add '#{git.relative_path_for(file)}' to the index:\n#{output}"
+    end
     exit_show_tool_tip
   end
   

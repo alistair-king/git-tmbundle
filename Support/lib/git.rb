@@ -77,7 +77,22 @@ module SCM
     
     # The absolute path to working copy
     def path
-      @path ||= File.expand_path('..', git_dir(paths.first))
+      @path ||= work_tree(paths.first)
+    end
+
+    # The top of the working tree containing file_or_dir. The parent of the
+    # git dir is wrong for linked worktrees (.git/worktrees/<name>) and
+    # submodules (.git/modules/<name>), so ask git. --show-cdup is relative,
+    # which keeps any symlinks in the editor's path intact. Falls back to the
+    # parent of the git dir when there is no working tree (e.g. inside .git).
+    def work_tree(file_or_dir)
+      dir = dir_part(file_or_dir)
+      inside, cdup = %x{cd #{e_sh dir} && #{git} rev-parse --is-inside-work-tree --show-cdup 2>/dev/null}.split("\n")
+      if inside == "true"
+        File.expand_path(cdup.to_s, dir)
+      else
+        File.expand_path('..', git_dir(file_or_dir))
+      end
     end
     
     def root

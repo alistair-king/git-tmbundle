@@ -13,6 +13,8 @@ Unreleased
     - Fixed JavaScript errors when expanding commit diffs and kept toggle state local to each operation.
     - Updated Compare Branches to use the supported property-list parser instead of the incompatible legacy native extension.
     - Fixed annotation file selection and revision navigation, including files selected in the project browser, and added guidance when no single file is available.
+    - Fixed commands in linked worktrees that read git's internal files directly: the current branch (used by push, pull, status, diff, and switch branch), merge commit messages, repository-level settings, and info/exclude now resolve through git instead of assuming .git is a directory.
+    - Fixed untracked-file listing when the repository path contains spaces.
 
   Removed:
     - Removed SVN commands, the Submodules command, and launchers for Gitk, Git Gui, GitX, and Gitnub, along with their unused settings and handlers.

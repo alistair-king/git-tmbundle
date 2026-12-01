@@ -64,4 +64,38 @@ class GitPathTest < Minitest::Test
     assert $?.success?
     assert_equal "A  new_file.txt\n", git(@worktree, 'status', '--porcelain')
   end
+
+  def test_current_branch_in_main_checkout_and_linked_worktree
+    assert_equal 'main', git_for(@root).branch.current_name
+    assert_equal 'refs/heads/feature', git_for(@worktree).branch.current_name(:long)
+  end
+
+  def test_current_branch_is_nil_when_detached
+    git(@worktree, 'checkout', '--detach')
+    assert_nil git_for(@worktree).branch.current_name
+  end
+
+  def test_local_config_in_linked_worktree_uses_shared_config
+    git(@root, 'config', 'git-tmbundle.test', 'shared')
+    config = git_for(@worktree).config
+    assert_equal 'shared', config[:local, 'git-tmbundle.test']
+    config[:local, 'git-tmbundle.test'] = 'changed'
+    assert_equal "changed\n", git(@root, 'config', '--local', 'git-tmbundle.test')
+  end
+
+  def test_merge_message_in_linked_worktree
+    assert_nil git_for(@worktree).merge_message
+    git(@root, 'commit', '--allow-empty', '-m', 'Main change')
+    git(@worktree, 'commit', '--allow-empty', '-m', 'Feature change')
+    git(@worktree, 'merge', '--no-commit', '--no-ff', 'main')
+    assert_match(/Merge branch 'main'/, git_for(@worktree).merge_message)
+    assert_nil git_for(@root).merge_message
+  end
+
+  def test_list_files_applies_shared_info_exclude_in_linked_worktree
+    File.write(File.join(@root, '.git', 'info', 'exclude'), "ignored.txt\n")
+    File.write(File.join(@worktree, 'ignored.txt'), '')
+    File.write(File.join(@worktree, 'kept.txt'), '')
+    assert_equal ['kept.txt'], git_for(@worktree).list_files(@worktree, :type => 'o')
+  end
 end

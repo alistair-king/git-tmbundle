@@ -92,10 +92,10 @@ class SCM::Git::Branch < SCM::Git::CommandProxyBase
   end
   
   def current_name(format = :short)
-    return unless /^ref: (.+)$/.match(File.read(@base.path_for(".git/HEAD")))
-    format_name($1, format)
-  rescue
-    nil
+    # symbolic-ref fails (and prints nothing with -q) when HEAD is detached.
+    name = @base.command("symbolic-ref", "-q", "HEAD").chomp
+    return unless $?.success? && !name.empty?
+    format_name(name, format)
   end
   
   def delete(name, options = {})

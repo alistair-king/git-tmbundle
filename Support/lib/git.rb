@@ -156,6 +156,13 @@ module SCM
       File.expand_path(file, dir_part(file_or_dir))
     end
 
+    # Absolute path of a file inside the git dir. Lets git decide between the
+    # per-worktree dir (HEAD, MERGE_HEAD) and the shared one (config,
+    # info/exclude), since a linked worktree's .git is a file, not a directory.
+    def git_path(name)
+      File.expand_path(command("rev-parse", "--git-path", name).chomp, path)
+    end
+
     def nca(files = nil)
       files||=paths
       if(files.size == 1)
@@ -175,12 +182,12 @@ module SCM
     end
     
     def list_files(dir, options = {})
-      options[:exclude_file] ||= File.exists?(excl_file = git_dir(dir) + '/info/exclude') ? excl_file : nil
+      options[:exclude_file] ||= File.exist?(excl_file = git_path('info/exclude')) ? excl_file : nil
       options[:type] ||= nil
       params = []
       params << "-#{options[:type]}" if options[:type]
       params << "--exclude-per-directory=.gitignore"
-      params << "--exclude-from=#{e_sh options[:exclude_file]}" if options[:exclude_file]
+      params << "--exclude-from=#{options[:exclude_file]}" if options[:exclude_file]
       
       command("ls-files", *params).split("\n")
     end
@@ -211,8 +218,8 @@ module SCM
     end
     
     def merge_message
-      return unless File.exist?(File.join(path, ".git/MERGE_HEAD"))
-      File.read(File.join(path, ".git/MERGE_MSG"))
+      return unless File.exist?(git_path("MERGE_HEAD"))
+      File.read(git_path("MERGE_MSG"))
     end
     
     def initial_commit_pending?

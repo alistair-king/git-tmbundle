@@ -36,7 +36,7 @@ class SCM::Git::Config < SCM::Git::CommandProxyBase
       when "global"
         ["--global"]
       when "local", "file"
-        ["--file", File.join(@base.path, ".git/config")]
+        ["--local"]
       when "default"
         []
       else

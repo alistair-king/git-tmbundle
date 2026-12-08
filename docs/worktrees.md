@@ -5,9 +5,18 @@ Choose **Bundles → Git → Worktrees** for:
 - **List Worktrees**: a report of branches, checkout directories, commits, and
   current, main, locked, or missing status.
 - **Open Worktree…**: select a checkout and open it with TextMate's `mate` tool.
-- **Create and Open Worktree…**: create a new branch from HEAD, check out an
-  available local branch, or use a branch, tag, or commit for a detached checkout.
-  The destination defaults to a sibling of the current checkout.
+- **Create and Open Worktree…**: type a branch name (for example `feature/x`).
+  - If a worktree already has that branch checked out, it is opened.
+  - If a local branch with that name exists, a new worktree is created for it,
+    without fetching or changing the branch.
+  - Otherwise the branch is fetched from `origin`, and a new worktree is created
+    on a local branch of the same name tracking `origin/feature/x`. In a
+    single-branch clone, the branch is added to `origin`'s fetch configuration
+    so tracking works.
+
+  The destination defaults to a sibling of the current checkout. Git's
+  interactive prompts are disabled, so fetching needs working non-interactive
+  authentication (an SSH agent key or an HTTPS credential helper).
 - **Remove Worktree…**: remove a linked checkout after confirmation, preserving
   its branch. Main, current, locked, and missing checkouts are excluded.
   **Remove Worktree** refuses local changes and untracked files.
@@ -35,8 +44,9 @@ Run the isolated integration tests from the bundle repository root:
 ```
 
 The tests create temporary repositories and cover worktree discovery, new and
-existing branches, detached revisions, unusual paths, inherited Git overrides,
-cancellation, opening via mate, and protections for dirty or locked checkouts.
+existing branches, remote branches fetched from a local bare `origin`, detached
+revisions, unusual paths, inherited Git overrides, cancellation, opening via
+mate, and protections for dirty or locked checkouts.
 
 ## Migrating from the companion bundle
 

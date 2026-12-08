@@ -5,6 +5,8 @@ require 'cgi'
 module GitWorktrees
   class Error < StandardError; end
 
+  REMOTE = 'origin'
+
   class Repository
     attr_reader :root
 
@@ -56,6 +58,34 @@ module GitWorktrees
         reject { |ref| occupied.include?(ref) }.map { |ref| ref.sub(%r{\Arefs/heads/}, '') }
     end
 
+    def worktree_for(branch)
+      list.find { |entry| entry['branch'] == "refs/heads/#{branch}" }
+    end
+
+    def local_branch?(name)
+      # for-each-ref patterns match whole path prefixes, so compare exactly.
+      run('for-each-ref', '--format=%(refname)', "refs/heads/#{name}").lines.map(&:chomp).include?("refs/heads/#{name}")
+    end
+
+    def fetch_mappings
+      # --get-all fails when the key is absent; the full listing does not.
+      run('config', '-z', '--list').split("\0").map { |entry| entry.split("\n", 2) }.
+        select { |key, _| key == "remote.#{REMOTE}.fetch" }.map(&:last)
+    end
+
+    # --track only accepts refs covered by the remote's fetch mappings, which
+    # single-branch clones narrow, so add a mapping for this branch if needed.
+    def ensure_fetch_mapping(branch)
+      covered = ["+refs/heads/*:refs/remotes/#{REMOTE}/*", "+refs/heads/#{branch}:refs/remotes/#{REMOTE}/#{branch}"]
+      run('remote', 'set-branches', '--add', REMOTE, branch) if (fetch_mappings & covered).empty?
+    end
+
+    def excluded_by_fetch_mapping?(branch)
+      # Negative refspecs (^pattern) cannot be overridden by adding a mapping.
+      # Git refspec globs let * span slashes, as File.fnmatch does without FNM_PATHNAME.
+      fetch_mappings.any? { |mapping| mapping.start_with?('^') && File.fnmatch(mapping[1..-1], "refs/heads/#{branch}") }
+    end
+
     def create(path, mode, revision)
       path = File.expand_path(path, File.dirname(root))
       raise Error, 'Choose a destination that does not already exist.' if File.exist?(path) || File.symlink?(path)
@@ -67,6 +97,13 @@ module GitWorktrees
       when :existing
         raise Error, 'That branch is unavailable or is already checked out.' unless branches.include?(revision)
         ['--', path, revision]
+      when :remote
+        run('check-ref-format', '--branch', revision)
+        raise Error, "A local branch named #{revision} already exists. Check it out from the command line or delete it first." if local_branch?(revision)
+        raise Error, "#{REMOTE}'s fetch configuration excludes #{revision}, so it cannot be tracked." if excluded_by_fetch_mapping?(revision)
+        run('fetch', REMOTE, "+refs/heads/#{revision}:refs/remotes/#{REMOTE}/#{revision}")
+        ensure_fetch_mapping(revision)
+        ['--track', '-b', revision, '--', path, "refs/remotes/#{REMOTE}/#{revision}"]
       when :detached
         commit = run('rev-parse', '--verify', '--end-of-options', "#{revision}^{commit}").strip
         ['--detach', '--', path, commit]
@@ -154,19 +191,11 @@ module GitWorktrees
     end
 
     def create
-      index = @ui.menu(['New branch from HEAD', 'Existing local branch', 'Detached checkout of a commit or tag'])
-      return if index.nil?
-      mode = [:new, :existing, :detached].fetch(index)
-      revision = if mode == :existing
-        branches = @repository.branches
-        raise Error, 'All local branches are already checked out, or there are no local branches.' if branches.empty?
-        choice = @ui.menu(branches)
-        return if choice.nil?
-        branches.fetch(choice)
-      else
-        @ui.request_string(:title => 'Create Worktree', :prompt => mode == :new ? 'New branch name:' : 'Commit, branch, or tag:', :default => mode == :new ? '' : 'HEAD')
-      end
+      revision = @ui.request_string(:title => 'Create Worktree', :prompt => "Branch name (local, or on #{REMOTE}):", :default => '')
       return if revision.nil?
+      existing = @repository.worktree_for(revision)
+      return open_path(existing['worktree']) if existing
+      mode = @repository.local_branch?(revision) ? :existing : :remote
       suffix = revision.gsub(/[^a-zA-Z0-9._-]+/, '-')
       destination = @ui.request_string(:title => 'Create Worktree', :prompt => 'Destination directory (relative paths are beside the current checkout):', :default => File.join(File.dirname(@repository.root), "#{File.basename(@repository.root)}-#{suffix}"))
       return if destination.nil?

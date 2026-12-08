@@ -2,6 +2,7 @@ Unreleased
 
   Features:
     - Added a Worktrees submenu to list, open, create and open, and remove linked checkouts, with support for new branches, existing branches, and detached checkouts.
+    - Create and Open Worktree now prompts for a branch name. It opens the worktree that already has that branch checked out, creates a worktree for an existing local branch, or otherwise fetches the branch from origin and checks it out into a new worktree on a local tracking branch.
     - Worktree removal protects main, current, locked, and missing checkouts and preserves branches. Use Force Remove to discard uncommitted changes and untracked files.
 
   Improvements:
@@ -17,6 +18,7 @@ Unreleased
     - Fixed untracked-file listing when the repository path contains spaces.
 
   Removed:
+    - Removed the Create and Open Worktree menu choices for a new branch from HEAD and a detached checkout; existing local branches are now chosen by typing their name.
     - Removed SVN commands, the Submodules command, and launchers for Gitk, Git Gui, GitX, and Gitnub, along with their unused settings and handlers.
 
 Release 1.8.1 [2009-07-31]

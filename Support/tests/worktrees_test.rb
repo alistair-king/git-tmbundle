@@ -54,6 +54,136 @@ class GitWorktreesTest < Minitest::Test
     assert_raises(GitWorktrees::Error) { @repository.create(File.join(@temporary, 'other'), :existing, 'available') }
   end
 
+  def add_origin_with_branch(branch)
+    origin = File.join(@temporary, 'origin.git')
+    git('init', '--bare', origin)
+    git('remote', 'add', 'origin', origin)
+    git('push', 'origin', "HEAD:refs/heads/#{branch}")
+    origin
+  end
+
+  def test_creates_remote_branch_with_tracking
+    add_origin_with_branch('feature/remote')
+    destination = @repository.create('remote checkout', :remote, 'feature/remote')
+    linked = GitWorktrees::Repository.new(destination, 'git')
+    assert_equal 'feature/remote', linked.run('branch', '--show-current').strip
+    assert_equal 'origin/feature/remote', linked.run('rev-parse', '--abbrev-ref', '@{upstream}').strip
+    assert_equal 'main', git('branch', '--show-current').strip
+  end
+
+  def test_fetches_branch_pushed_after_clone
+    origin = add_origin_with_branch('placeholder')
+    git('push', origin, 'HEAD:refs/heads/late')
+    refute_includes git('branch', '-r'), 'origin/late'
+    @repository.create('late checkout', :remote, 'late')
+    assert_includes git('branch', '-r'), 'origin/late'
+  end
+
+  def test_remote_branch_in_single_branch_clone
+    origin = add_origin_with_branch('topic')
+    git('push', 'origin', 'HEAD:refs/heads/main')
+    clone = File.join(@temporary, 'single clone')
+    _, error, status = Open3.capture3('git', 'clone', '--single-branch', '--branch', 'main', origin, clone)
+    raise error unless status.success?
+    repository = GitWorktrees::Repository.new(clone, 'git')
+    destination = repository.create('single topic', :remote, 'topic')
+    linked = GitWorktrees::Repository.new(destination, 'git')
+    assert_equal 'origin/topic', linked.run('rev-parse', '--abbrev-ref', '@{upstream}').strip
+    mappings = repository.run('config', '--get-all', 'remote.origin.fetch').lines.map(&:chomp)
+    assert_equal ['+refs/heads/main:refs/remotes/origin/main', '+refs/heads/topic:refs/remotes/origin/topic'], mappings
+  end
+
+  def test_remote_branch_without_fetch_configuration
+    add_origin_with_branch('unmapped')
+    git('config', '--unset-all', 'remote.origin.fetch')
+    destination = @repository.create('unmapped checkout', :remote, 'unmapped')
+    linked = GitWorktrees::Repository.new(destination, 'git')
+    assert_equal 'origin/unmapped', linked.run('rev-parse', '--abbrev-ref', '@{upstream}').strip
+  end
+
+  def test_remote_branch_excluded_by_negative_refspec
+    add_origin_with_branch('team/topic')
+    git('config', '--add', 'remote.origin.fetch', '^refs/heads/team/*')
+    error = assert_raises(GitWorktrees::Error) { @repository.create('excluded checkout', :remote, 'team/topic') }
+    assert_includes error.message, 'excludes team/topic'
+    refute File.exist?(File.join(@temporary, 'excluded checkout'))
+    assert_equal 1, @repository.list.size
+  end
+
+  def test_remote_branch_with_colliding_tag
+    add_origin_with_branch('topic')
+    git('tag', 'origin/topic')
+    @repository.create('tag collision', :remote, 'topic')
+    assert_equal 'origin', git('config', 'branch.topic.remote').strip
+    assert_equal 'refs/heads/topic', git('config', 'branch.topic.merge').strip
+    assert_equal 'refs/remotes/origin/topic', git('rev-parse', '--symbolic-full-name', 'topic@{upstream}').strip
+  end
+
+  def test_remote_branch_keeps_default_fetch_mapping
+    add_origin_with_branch('wide')
+    @repository.create('wide checkout', :remote, 'wide')
+    assert_equal ['+refs/heads/*:refs/remotes/origin/*'], git('config', '--get-all', 'remote.origin.fetch').lines.map(&:chomp)
+  end
+
+  def test_remote_branch_refuses_existing_local_branch
+    add_origin_with_branch('taken')
+    git('branch', 'taken')
+    error = assert_raises(GitWorktrees::Error) { @repository.create('taken checkout', :remote, 'taken') }
+    assert_includes error.message, 'already exists'
+    refute File.exist?(File.join(@temporary, 'taken checkout'))
+  end
+
+  def test_missing_or_invalid_remote_branch
+    add_origin_with_branch('present')
+    assert_raises(GitWorktrees::Error) { @repository.create('missing checkout', :remote, 'absent') }
+    assert_equal ['+refs/heads/*:refs/remotes/origin/*'], git('config', '--get-all', 'remote.origin.fetch').lines.map(&:chomp)
+    assert_raises(GitWorktrees::Error) { @repository.create('dash checkout', :remote, '--upload-pack=touch SHOULD_NOT_EXIST') }
+    assert_raises(GitWorktrees::Error) { @repository.create('bad checkout', :remote, 'bad..name') }
+    refute File.exist?(File.join(@root, 'SHOULD_NOT_EXIST'))
+    assert_equal 1, @repository.list.size
+  end
+
+  def test_create_command_prompts_for_remote_branch
+    add_origin_with_branch('prompted')
+    prompts, opened = run_create_command(['prompted', File.join(@temporary, 'prompted checkout')])
+    assert_match(/Branch name/, prompts.first[:prompt])
+    assert_equal File.join(@temporary, 'main checkout-prompted'), prompts.last[:default]
+    assert_equal [File.join(@temporary, 'prompted checkout')], opened
+    assert_equal 'refs/heads/prompted', @repository.list.last['branch']
+  end
+
+  def run_create_command(answers)
+    prompts, opened = [], []
+    ui = Object.new
+    ui.define_singleton_method(:request_string) { |options| prompts << options; answers.shift }
+    commands = GitWorktrees::Commands.new(@repository, ui)
+    commands.define_singleton_method(:open_path) { |path| opened << path }
+    commands.create
+    [prompts, opened]
+  end
+
+  def test_create_command_opens_existing_worktree_for_branch
+    path = @repository.create('already here', :new, 'busy')
+    prompts, opened = run_create_command(['busy'])
+    assert_equal [path], opened
+    assert_equal 1, prompts.size
+    assert_equal 2, @repository.list.size
+  end
+
+  def test_create_command_opens_main_checkout_for_its_branch
+    _, opened = run_create_command(['main'])
+    assert_equal [@root], opened
+    assert_equal 1, @repository.list.size
+  end
+
+  def test_create_command_uses_existing_local_branch_without_fetching
+    git('branch', 'local-only')
+    destination = File.join(@temporary, 'local only checkout')
+    _, opened = run_create_command(['local-only', destination])
+    assert_equal [destination], opened
+    assert_equal 'refs/heads/local-only', @repository.list.last['branch']
+  end
+
   def test_detached_revision_and_invalid_revision
     @repository.create(File.join(@temporary, 'detached'), :detached, 'HEAD')
     assert @repository.list.last['detached']
@@ -120,6 +250,7 @@ class GitWorktreesTest < Minitest::Test
 
   class CancelUI
     def menu(_items); nil; end
+    def request_string(_options); nil; end
   end
 
   def test_list_reports_checkouts_and_escapes_html
